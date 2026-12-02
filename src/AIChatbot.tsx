@@ -1,13 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 
-export default function AIChatbot({ isOpen, onClose }) {
+interface AIChatbotProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export default function AIChatbot({ isOpen, onClose }: AIChatbotProps) {
   const [messages, setMessages] = useState([
     { role: 'ai', content: "Hi! I'm your Nutrition AI 🤖\\nAsk me what to eat, or how to hit your macros!" }
   ]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
-  const chatEndRef = useRef(null);
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
   // Auto-scroll to bottom
   useEffect(() => {

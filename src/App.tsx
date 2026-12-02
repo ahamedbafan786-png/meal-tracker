@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import MealTracker from './MealTracker';
+import { Toaster } from './components/ui/sonner';
 
 function App() {
   const [isLoading, setIsLoading] = useState(true);
@@ -33,6 +34,7 @@ function App() {
         </div>
       )}
       <MealTracker />
+      <Toaster theme="dark" position="top-center" richColors />
     </>
   );
 }

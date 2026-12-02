@@ -2,9 +2,33 @@ import React, { useState, useEffect, useRef, useMemo, useCallback, memo } from "
 import AIChatbot from "./AIChatbot";
 import { LiquidGlassButton } from "./components/ui/liquid-glass-button";
 import { InteractiveBackground } from "./components/InteractiveBackground";
+import { ActivityRing } from "./components/ActivityRing";
+import { ItemRow } from "./components/ItemRow";
+import { SearchModal } from "./components/SearchModal";
+import { GoalsModal } from "./components/GoalsModal";
+import { QuickAddModal } from "./components/QuickAddModal";
+import { toast } from "sonner";
+import { scaleItem, MealItem } from "./lib/meal-utils";
+
+export interface MealQuantities {
+  [itemId: string]: number;
+}
+
+export interface DailyMeals {
+  [mealType: string]: MealQuantities;
+}
+
+export interface MealData {
+  [dateStr: string]: DailyMeals;
+}
+
+export interface GoalData {
+  cal: number;
+  pro: number;
+}
 
 // baseAmt = reference amount, unit = display unit, cal/pro = per baseAmt
-const PERSONAL_ITEMS = [
+const PERSONAL_ITEMS: MealItem[] = [
   { id: "p_muesli",   name: "High Protein Muesli", cal: 250, pro: 13, baseAmt: 65,  unit: "g"     },
   { id: "p_milk",     name: "Milk",                 cal: 120, pro: 8,  baseAmt: 250, unit: "ml"    },
   { id: "p_banana",   name: "Banana",               cal: 90,  pro: 1,  baseAmt: 1,   unit: "pc"    },
@@ -18,7 +42,7 @@ const PERSONAL_ITEMS = [
   { id: "p_soya",     name: "Soya Chunks (dry)",     cal: 175, pro: 25, baseAmt: 50,  unit: "g"     },
 ];
 
-const FASTFOOD_ITEMS = [
+const FASTFOOD_ITEMS: MealItem[] = [
   { id:"ff_biryani",       name:"Chicken Biryani",      cal:490, pro:28, baseAmt:1, unit:"plate" },
   { id:"ff_veg_biryani",   name:"Veg Biryani",          cal:380, pro:9,  baseAmt:1, unit:"plate" },
   { id:"ff_cfrice",        name:"Chicken Fried Rice",   cal:430, pro:22, baseAmt:1, unit:"plate" },
@@ -49,9 +73,9 @@ const FASTFOOD_ITEMS = [
   { id:"ff_lassi",         name:"Lassi",                cal:200, pro:7,  baseAmt:1, unit:"glass" },
 ];
 
-const sv = (cal, pro) => ({ cal, pro, baseAmt: 1, unit: "svg" });
+const sv = (cal: number, pro: number) => ({ cal, pro, baseAmt: 1, unit: "svg" });
 
-const MENU = {
+const MENU: Record<string, Record<string, MealItem[]>> = {
   Monday: {
     Breakfast: [
       { id:"m_b1", name:"Fafdi",         ...sv(150,4) },
@@ -273,38 +297,50 @@ const MENU = {
   },
 };
 
-const DAY_MAP={0:"Sunday",1:"Monday",2:"Tuesday",3:"Wednesday",4:"Thursday",5:"Friday",6:"Saturday"};
-const MEALS=["Breakfast","Lunch","Hi Tea","Dinner"];
-const MEAL_TIMES={Breakfast:"7–9 AM",Lunch:"11:30 AM–2:15 PM","Hi Tea":"4–5:30 PM",Dinner:"7:30–9:30 PM"};
-const MEAL_ICONS={Breakfast:"☀️",Lunch:"🍛","Hi Tea":"🍵",Dinner:"🌙"};
+const DAY_MAP: Record<number, string> = {0:"Sunday",1:"Monday",2:"Tuesday",3:"Wednesday",4:"Thursday",5:"Friday",6:"Saturday"};
+const MEALS: string[] = ["Breakfast","Lunch","Hi Tea","Dinner"];
+const MEAL_TIMES: Record<string, string> = {Breakfast:"7–9 AM",Lunch:"11:30 AM–2:15 PM","Hi Tea":"4–5:30 PM",Dinner:"7:30–9:30 PM"};
+const MEAL_ICONS: Record<string, string> = {Breakfast:"☀️",Lunch:"🍛","Hi Tea":"🍵",Dinner:"🌙"};
 const DEFAULT_CAL_GOAL=1900, DEFAULT_PRO_GOAL=130;
 const STORAGE_KEY = "mealdata_v3";
 const GOALS_KEY = "mealgoals_v1";
 const CUSTOM_ITEMS_KEY = "custom_items_v1";
 
-function loadCustomItems() {
+function loadCustomItems(): MealItem[] {
   try {
-    const raw = localStorage.getItem(CUSTOM_ITEMS_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch { return []; }
+    const raw = localStorage.getItem('mealTracker_custom_items');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    console.warn("localStorage CUSTOM_ITEMS corrupted, returning default");
+    return [];
+  }
 }
-function saveCustomItems(items) {
-  try { localStorage.setItem(CUSTOM_ITEMS_KEY, JSON.stringify(items)); } catch {}
+function saveCustomItems(items: MealItem[]) {
+  try { localStorage.setItem('mealTracker_custom_items', JSON.stringify(items)); } catch {}
 }
 
-function loadGoals() {
+function loadGoals(): GoalData {
   try {
-    const raw = localStorage.getItem(GOALS_KEY);
-    if (raw) { const g = JSON.parse(raw); return { cal: g.cal || DEFAULT_CAL_GOAL, pro: g.pro || DEFAULT_PRO_GOAL }; }
-  } catch {}
-  return { cal: DEFAULT_CAL_GOAL, pro: DEFAULT_PRO_GOAL };
+    const raw = localStorage.getItem('mealTracker_goals');
+    if (raw) { 
+      const g = JSON.parse(raw); 
+      const cal = (g && typeof g.cal === 'number' && g.cal > 0) ? g.cal : 2200;
+      const pro = (g && typeof g.pro === 'number' && g.pro > 0) ? g.pro : 120;
+      return { cal, pro };
+    }
+  } catch {
+    console.warn("localStorage GOALS corrupted, returning defaults");
+  }
+  return { cal: 2200, pro: 120 };
 }
-function saveGoals(g) {
-  try { localStorage.setItem(GOALS_KEY, JSON.stringify(g)); } catch {}
+function saveGoals(g: GoalData) {
+  try { localStorage.setItem('mealTracker_goals', JSON.stringify(g)); } catch {}
 }
 
 // Confetti burst
-function spawnConfetti(container) {
+function spawnConfetti(container: HTMLElement | null) {
   if (!container) return;
   const colors = ['#F7620A','#3DD68C','#FFB800','#ff4d9a','#7c3aed','#38bdf8'];
   for (let i = 0; i < 40; i++) {
@@ -325,7 +361,7 @@ function spawnConfetti(container) {
 }
 
 // Streak calculator
-function calcStreak(data) {
+function calcStreak(data: MealData) {
   let streak = 0;
   const today = new Date();
   for (let i = 0; i < 365; i++) {
@@ -345,7 +381,7 @@ const FOOD_EMOJIS = ['🔥','💪','⚡','✨','🎯','👏','🍽️','💥'];
 function randomEmoji() { return FOOD_EMOJIS[Math.floor(Math.random()*FOOD_EMOJIS.length)]; }
 
 // Flat searchable index: every item from every day + personal items
-const SEARCH_INDEX=[];
+const SEARCH_INDEX: MealItem[] = [];
 Object.entries(MENU).forEach(([day,meals])=>{
   Object.entries(meals).forEach(([meal,items])=>{
     items.forEach(item=>{
@@ -354,46 +390,50 @@ Object.entries(MENU).forEach(([day,meals])=>{
   });
 });
 PERSONAL_ITEMS.forEach(item=>{
-  SEARCH_INDEX.push({...item,_day:null,_meal:null,_type:"personal"});
+  SEARCH_INDEX.push({...item,_day:undefined,_meal:undefined,_type:"personal"});
 });
 FASTFOOD_ITEMS.forEach(item=>{
-  SEARCH_INDEX.push({...item,_day:null,_meal:null,_type:"fastfood"});
+  SEARCH_INDEX.push({...item,_day:undefined,_meal:undefined,_type:"fastfood"});
 });
 
-const getDateStr=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-const parseDate=s=>{const[y,m,d]=s.split("-").map(Number);return new Date(y,m-1,d);};
-const getDayName=d=>DAY_MAP[d.getDay()];
-const formatDate=d=>d.toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"short"});
+const getDateStr = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const parseDate = (s: string) => { const[y,m,d]=s.split("-").map(Number); return new Date(y,m-1,d); };
+const getDayName = (d: Date) => DAY_MAP[d.getDay()];
+const formatDate = (d: Date) => d.toLocaleDateString("en-IN", {weekday:"long",day:"numeric",month:"short"});
 
-const ALL_FOODS={};
+const ALL_FOODS: Record<string, MealItem> = {};
 PERSONAL_ITEMS.forEach(f=>{ALL_FOODS[f.id]=f;});
 FASTFOOD_ITEMS.forEach(f=>{ALL_FOODS[f.id]=f;});
 Object.values(MENU).forEach(dm=>Object.values(dm).forEach(mi=>mi.forEach(f=>{ALL_FOODS[f.id]=f;})));
 loadCustomItems().forEach(f=>{ALL_FOODS[f.id]=f;});
 
-const scaleItem=(item,qty)=>({cal:Math.round(item.cal*(qty/item.baseAmt)),pro:Math.round(item.pro*(qty/item.baseAmt))});
-
-// Storage helpers with error handling
-function loadData() {
+// Storage helpers with defensive deserialization
+function loadData(): MealData {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    const raw = localStorage.getItem('mealTracker_data_v2');
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      console.warn("Invalid meal data shape, resetting");
+      return {};
+    }
+    return parsed;
   } catch {
     console.warn("Failed to load meal data from localStorage");
     return {};
   }
 }
 
-function saveData(data) {
+function saveData(data: MealData) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch (e) {
+    localStorage.setItem('mealTracker_data_v2', JSON.stringify(data));
+  } catch (e: any) {
     console.warn("Failed to save meal data:", e.message);
   }
 }
 
 // mealData[dateStr][meal] = { [itemId]: qty }
-const calcTotals=(itemMap)=>{
+const calcTotals = (itemMap: MealQuantities | undefined): {cal: number, pro: number} => {
   let cal=0,pro=0;
   Object.entries(itemMap||{}).forEach(([id,qty])=>{
     const f=ALL_FOODS[id];
@@ -402,359 +442,26 @@ const calcTotals=(itemMap)=>{
   return{cal,pro};
 };
 
-function SearchModal({onClose,onAdd,activeMeal,alreadyAdded,customItems=[]}){
-  const[query,setQuery]=useState("");
-  const inputRef=useRef(null);
-  useEffect(()=>{setTimeout(()=>inputRef.current?.focus(),80);},[]);
-
-  const allSearchable = useMemo(() =>[...customItems.map(i=>({...i,_type:"custom"})),...SEARCH_INDEX], [customItems]);
-
-  const deduped=useMemo(()=>{
-    if(!query.trim())return[];
-    const q=query.toLowerCase();
-    const seen=new Set();
-    return allSearchable.filter(item=>{
-      if(!item.name.toLowerCase().includes(q))return false;
-      if(seen.has(item.id))return false;
-      seen.add(item.id);return true;
-    }).slice(0,40);
-  },[query, allSearchable]);
-
-  return(
-    <div style={{position:"fixed",inset:0,zIndex:2000,display:"flex",flexDirection:"column",background:"rgba(10, 10, 12, 0.75)",backdropFilter:"blur(24px) saturate(180%)",WebkitBackdropFilter:"blur(24px) saturate(180%)"}}>
-      {/* Search bar */}
-      <div style={{background:"rgba(25, 25, 25, 0.45)",backdropFilter:"blur(16px)",borderBottom:"1px solid rgba(255,255,255,0.08)",padding:"16px 16px 12px",display:"flex",alignItems:"center",gap:10,boxShadow:"0 4px 20px rgba(0,0,0,0.3)"}}>
-        <div style={{flex:1,display:"flex",alignItems:"center",gap:10,background:"rgba(0,0,0,0.3)",borderRadius:14,padding:"10px 14px",border:"1px solid rgba(255,255,255,0.06)",boxShadow:"inset 0 2px 4px rgba(0,0,0,0.2)"}}>
-          <span style={{fontSize:15,opacity:0.5}}>🔍</span>
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={e=>setQuery(e.target.value)}
-            placeholder={`Search any food → add to ${activeMeal}`}
-            style={{flex:1,background:"transparent",border:"none",outline:"none",color:"#fff",fontSize:14,fontFamily:"inherit"}}
-          />
-          {query&&<button onClick={()=>setQuery("")} style={{background:"none",border:"none",color:"#555",cursor:"pointer",fontSize:20,padding:0,lineHeight:1}}>×</button>}
-        </div>
-        <button onClick={onClose} style={{background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.1)",borderRadius:12,padding:"12px 14px",color:"rgba(255,255,255,0.8)",cursor:"pointer",fontSize:13,fontWeight:700,flexShrink:0}}>Cancel</button>
-      </div>
-
-      {/* Results */}
-      <div style={{flex:1,overflowY:"auto",padding:"12px 16px"}}>
-        {!query.trim()&&(
-          <div style={{textAlign:"center",paddingTop:70,color:"#444"}}>
-            <div style={{fontSize:36,marginBottom:14}}>🍽️</div>
-            <div style={{fontSize:15,fontWeight:700,color:"#666"}}>Search across all 7 days</div>
-            <div style={{fontSize:12,marginTop:8,color:"#333",lineHeight:1.6}}>
-              Try "paneer", "dal", "poha",<br/>"chana", "roti", "idli"...
-            </div>
-          </div>
-        )}
-        {query.trim()&&deduped.length===0&&(
-          <div style={{textAlign:"center",paddingTop:70,color:"#444"}}>
-            <div style={{fontSize:36,marginBottom:14}}>🤷</div>
-            <div style={{fontSize:14}}>No items found for "{query}"</div>
-          </div>
-        )}
-        {deduped.length>0&&(
-          <div style={{display:"flex",flexDirection:"column",gap:6}}>
-            <div style={{fontSize:10,color:"#555",fontWeight:700,letterSpacing:1.5,marginBottom:6,paddingLeft:2}}>
-              {deduped.length} RESULT{deduped.length!==1?"S":""}  ·  ADDING TO {activeMeal.toUpperCase()}
-            </div>
-            {deduped.map(item=>{
-              const added=alreadyAdded(item.id);
-              return(
-                <div
-                  key={item.id+item._day+item._meal}
-                  onClick={()=>{if(!added){onAdd(item);}}}
-                  className={added ? "glass-panel-active" : "glass-panel"}
-                  style={{padding:"12px 14px",display:"flex",alignItems:"center",justifyContent:"space-between",cursor:added?"default":"pointer", ...(added ? {border:`1px solid #3DD68C44`, background:`rgba(10, 10, 12, 0.4)`} : {})}}
-                >
-                  <div style={{flex:1,minWidth:0}}>
-                    <div style={{fontSize:14,fontWeight:700,color:added?"#3DD68C":"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{item.name}</div>
-                    <div style={{display:"flex",gap:5,marginTop:5,flexWrap:"wrap"}}>
-                      {item._day&&<span style={{fontSize:10,background:"#222",color:"#777",borderRadius:6,padding:"2px 8px",fontWeight:600}}>{item._day}</span>}
-                      {item._meal&&<span style={{fontSize:10,background:"#222",color:"#555",borderRadius:6,padding:"2px 8px",fontWeight:600}}>{MEAL_ICONS[item._meal]} {item._meal}</span>}
-                      {item._type==="personal"&&<span style={{fontSize:10,background:"#0d1a12",color:"#3DD68C",borderRadius:6,padding:"2px 8px",fontWeight:600}}>⚡ Personal</span>}
-                      {item._type==="fastfood"&&<span style={{fontSize:10,background:"#1a1000",color:"#FFB800",borderRadius:6,padding:"2px 8px",fontWeight:600}}>🍔 Fast Food</span>}
-                      {item._type==="custom"&&<span style={{fontSize:10,background:"rgba(247, 98, 10, 0.15)",color:"#F7620A",borderRadius:6,padding:"2px 8px",fontWeight:600}}>✨ Custom</span>}
-                    </div>
-                  </div>
-                  <div style={{textAlign:"right",flexShrink:0,marginLeft:12}}>
-                    {added?(
-                      <span style={{fontSize:12,color:"#3DD68C",fontWeight:800}}>✓ Added</span>
-                    ):(
-                      <>
-                        <div style={{fontSize:13,fontWeight:800,color:"#F7620A"}}>{item.cal}<span style={{fontSize:10,fontWeight:500,color:"#444"}}> kcal</span></div>
-                        <div style={{fontSize:11,fontWeight:700,color:"#3DD68C99"}}>{item.pro}g<span style={{fontSize:9,color:"#444"}}> pro</span></div>
-                        <div style={{fontSize:10,color:"#444",marginTop:2}}>+ Add</div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// Circular Activity Ring component — Apple Watch style
-const ActivityRing = React.memo(({value,max,color,colorEnd,label,unit,size=100,strokeWidth=12,onEditGoal}: any)=>{
-  const pct=Math.min((value/max)*100,100),over=value>max;
-  const isComplete = value >= max && max > 0;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const offset = circumference - (pct / 100) * circumference;
-  const center = size / 2;
-  const endColor = colorEnd || color;
-  const gradId = `ring-grad-${label}`;
-
-  return(
-    <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:4,position:"relative"}} onClick={onEditGoal}>
-      <svg width={size} height={size} style={{transform:"rotate(-90deg)",filter:`drop-shadow(0 0 8px ${color}55)`,cursor:"pointer"}}>
-        <defs>
-          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={color} />
-            <stop offset="100%" stopColor={endColor} />
-          </linearGradient>
-        </defs>
-        {/* Track */}
-        <circle cx={center} cy={center} r={radius}
-          fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth={strokeWidth}
-          strokeLinecap="round"
-        />
-        {/* Fill */}
-        <circle cx={center} cy={center} r={radius}
-          fill="none" stroke={over?"#ff4d4d":`url(#${gradId})`} strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          style={{transition:"stroke-dashoffset 0.8s cubic-bezier(0.25, 1, 0.5, 1)"}}
-        />
-        {/* Glow cap at the tip */}
-        {pct > 3 && (
-          <circle
-            cx={center + radius * Math.cos((pct / 100) * 2 * Math.PI)}
-            cy={center + radius * Math.sin((pct / 100) * 2 * Math.PI)}
-            r={strokeWidth / 2 + 2}
-            fill={over ? "#ff4d4d" : endColor}
-            style={{filter:`blur(3px)`,opacity:0.7}}
-          />
-        )}
-      </svg>
-      <div style={{position:"absolute",top:"50%",left:"50%",transform:"translate(-50%,-50%)",textAlign:"center",lineHeight:1}}>
-        <div style={{fontSize:size > 80 ? 18 : 14,fontWeight:900,color:over?"#ff4d4d":"#fff",fontFamily:"'Inter',sans-serif"}}>{value}</div>
-        <div style={{fontSize:8,color:"rgba(255,255,255,0.4)",fontWeight:700,marginTop:1,letterSpacing:0.5}}>{unit.trim().toUpperCase()}</div>
-      </div>
-      <div style={{fontSize:10,fontWeight:700,color:isComplete?color:"rgba(255,255,255,0.5)",letterSpacing:0.5,marginTop:-2}}>
-        {label} {isComplete && "🎉"}
-      </div>
-    </div>
-  );
-});
-
-const QtyInput = React.memo(({item,qty,onChange})=>{
-  const [localVal, setLocalVal] = useState(qty.toString());
-  const isGram=item.unit==="g"||item.unit==="ml";
-  const step=isGram?item.baseAmt:1;
-  const min=isGram?5:1;
-  const max=isGram?2000:20;
-  const unitLabel=item.unit==="svg"?"svg":item.unit;
-
-  useEffect(() => {
-    if (parseFloat(localVal) !== qty) setLocalVal(qty.toString());
-  }, [qty]);
-
-  const handleManual = (val) => {
-    setLocalVal(val);
-    const num = parseFloat(val);
-    if (!isNaN(num) && num >= 0) onChange(num);
-  };
-
-  return(
-    <div style={{display:"flex",alignItems:"center",gap:0,marginTop:10,paddingLeft:32}}>
-      <div className="qty-stepper">
-        <button className="qty-stepper-btn" onClick={e=>{e.stopPropagation();onChange(Math.max(min,qty-step));}}>−</button>
-        <div style={{display:"flex",alignItems:"baseline",gap:2,padding:"0 8px",minWidth:50,justifyContent:"center"}}>
-          <input
-            type="number"
-            value={localVal}
-            onClick={e=>e.stopPropagation()}
-            onBlur={() => setLocalVal(qty.toString())}
-            onChange={e=>handleManual(e.target.value)}
-            style={{width:40,textAlign:"center",background:"transparent",border:"none",color:"#fff",fontSize:16,fontWeight:800,padding:0,fontFamily:"Inter,sans-serif",outline:"none"}}
-          />
-          <span style={{fontSize:10,color:"rgba(255,255,255,0.3)",fontWeight:700}}>{unitLabel}</span>
-        </div>
-        <button className="qty-stepper-btn" onClick={e=>{e.stopPropagation();onChange(Math.min(max,qty+step));}}>+</button>
-      </div>
-    </div>
-  );
-});
-
-const ItemRow = React.memo(({item,checked,qty,onToggle,onQtyChange,accent})=>{
-  const shown=checked?scaleItem(item,qty):{cal:item.cal,pro:item.pro};
-  return(
-    <div
-      onClick={()=>onToggle(item)}
-      className={checked ? "glass-panel-active" : "glass-panel"}
-      style={{
-        padding:"12px 14px",cursor:"pointer",userSelect:"none",
-        ...(checked ? {border:`1px solid ${accent}44`} : {})
-      }}
-    >
-      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
-        <div style={{display:"flex",alignItems:"center",gap:10,flex:1,minWidth:0}}>
-          <div style={{width:22,height:22,borderRadius:999,background:checked?accent:"rgba(255,255,255,0.04)",border:`2px solid ${checked?accent:"rgba(255,255,255,0.15)"}`,display:"flex",alignItems:"center",justifyContent:"center",transition:"all 0.2s",flexShrink:0,boxShadow:checked?`0 0 10px ${accent}55`:"none"}}>
-            {checked&&<span style={{color:"#fff",fontSize:10,fontWeight:900}}>✓</span>}
-          </div>
-          <span style={{fontSize:14,fontWeight:checked?700:500,color:checked?"#fff":"#bbb",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{item.name}</span>
-        </div>
-        <div style={{textAlign:"right",flexShrink:0,marginLeft:8}}>
-          <div style={{fontSize:13,fontWeight:800,color:checked?accent:"#555"}}>{shown.cal}<span style={{fontSize:10,fontWeight:500,color:"#444"}}> kcal</span></div>
-          <div style={{fontSize:11,fontWeight:700,color:checked?"#3DD68C":"#444"}}>{shown.pro}g<span style={{fontSize:9,color:"#444"}}> pro</span></div>
-        </div>
-      </div>
-      {/* Base hint when unchecked */}
-      {!checked&&<div style={{fontSize:10,color:"rgba(255,255,255,0.2)",marginTop:3,paddingLeft:32}}>per {item.baseAmt}{item.unit==="svg"?" serving":item.unit}</div>}
-      {/* Qty controls when checked */}
-      {checked&&<QtyInput item={item} qty={qty} onChange={(q)=>onQtyChange(item.id,q)}/>}
-    </div>
-  );
-});
-
-// Goals editor modal
-function GoalsModal({goals,onSave,onClose}){
-  const[cal,setCal]=useState(goals.cal);
-  const[pro,setPro]=useState(goals.pro);
-  return(
-    <div onClick={onClose} style={{position:"fixed",inset:0,zIndex:3000,display:"flex",alignItems:"center",justifyContent:"center",background:"rgba(0,0,0,0.85)",backdropFilter:"blur(12px)",WebkitBackdropFilter:"blur(12px)"}}>
-      <div onClick={e=>e.stopPropagation()} className="glass-modal" style={{borderRadius:24,padding:32,width:"min(360px,90vw)",position:"relative"}}>
-        <div style={{fontFamily:"'Inter',sans-serif",fontSize:20,fontWeight:800,marginBottom:6,color:"#fff"}}>🎯 Daily Goals</div>
-        <div style={{fontSize:12,color:"rgba(255,255,255,0.4)",marginBottom:20}}>Set your daily calorie and protein targets</div>
-        
-        <div style={{marginBottom:16}}>
-          <label style={{fontSize:11,color:"#F7620A",fontWeight:700,letterSpacing:1,display:"block",marginBottom:6}}>CALORIES (kcal)</label>
-          <input type="number" value={cal} onChange={e=>{const v=parseInt(e.target.value);if(!isNaN(v)&&v>0)setCal(v);}}
-            className="glass-input"
-            style={{width:"100%",padding:"12px 16px",borderRadius:12,fontSize:22,fontWeight:800,fontFamily:"Syne,sans-serif",textAlign:"center"}}
-          />
-          <div style={{display:"flex",gap:6,marginTop:8,justifyContent:"center"}}>
-            {[1500,1800,2000,2200,2500].map(v=>(
-              <button key={v} onClick={()=>setCal(v)} style={{background:cal===v?"linear-gradient(135deg,#F7620A,#ff8c42)":"rgba(255,255,255,0.05)",border:`1px solid ${cal===v?"rgba(247,98,10,0.5)":"rgba(255,255,255,0.06)"}`,borderRadius:999,padding:"5px 10px",color:cal===v?"#fff":"rgba(255,255,255,0.5)",fontSize:11,fontWeight:700,cursor:"pointer",transition:"all 0.2s"}}>{v}</button>
-            ))}
-          </div>
-        </div>
-
-        <div style={{marginBottom:24}}>
-          <label style={{fontSize:11,color:"#3DD68C",fontWeight:700,letterSpacing:1,display:"block",marginBottom:6}}>PROTEIN (g)</label>
-          <input type="number" value={pro} onChange={e=>{const v=parseInt(e.target.value);if(!isNaN(v)&&v>0)setPro(v);}}
-            className="glass-input"
-            style={{width:"100%",padding:"12px 16px",borderRadius:12,fontSize:22,fontWeight:800,fontFamily:"Syne,sans-serif",textAlign:"center"}}
-          />
-          <div style={{display:"flex",gap:6,marginTop:8,justifyContent:"center"}}>
-            {[80,100,120,150,180].map(v=>(
-              <button key={v} onClick={()=>setPro(v)} style={{background:pro===v?"linear-gradient(135deg,#3DD68C,#2bb872)":"rgba(255,255,255,0.05)",border:`1px solid ${pro===v?"rgba(61,214,140,0.5)":"rgba(255,255,255,0.06)"}`,borderRadius:999,padding:"5px 10px",color:pro===v?"#000":"rgba(255,255,255,0.5)",fontSize:11,fontWeight:700,cursor:"pointer",transition:"all 0.2s"}}>{v}g</button>
-            ))}
-          </div>
-        </div>
-
-        <div style={{display:"flex",gap:10}}>
-          <button onClick={onClose} style={{flex:1,padding:"12px",background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:999,color:"rgba(255,255,255,0.6)",fontSize:14,fontWeight:700,cursor:"pointer",transition:"all 0.2s"}}>Cancel</button>
-          <button onClick={()=>{onSave({cal,pro});onClose();}} style={{flex:1,padding:"12px",background:"linear-gradient(135deg,#F7620A,#ff8c42)",border:"none",borderRadius:999,color:"#fff",fontSize:14,fontWeight:800,cursor:"pointer",boxShadow:"0 6px 20px rgba(247,98,10,0.4)",transition:"all 0.2s"}}>Save Goals</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function QuickAddModal({ activeMeal, onSave, onClose }) {
-  const [name, setName] = useState("");
-  const [cal, setCal] = useState("");
-  const [pro, setPro] = useState("");
-
-  const handleSave = () => {
-    if (!name.trim()) return;
-    const c = parseInt(cal) || 0;
-    const p = parseInt(pro) || 0;
-    onSave({
-      id: "custom_" + Date.now() + "_" + Math.random().toString(36).substring(2,7),
-      name: name.trim(),
-      cal: c,
-      pro: p,
-      baseAmt: 1,
-      unit: "serving"
-    });
-  };
-
-  return (
-    <div onClick={onClose} style={{position:"fixed",inset:0,zIndex:3000,display:"flex",alignItems:"center",justifyContent:"center",background:"rgba(0,0,0,0.85)",backdropFilter:"blur(8px)",WebkitBackdropFilter:"blur(8px)"}}>
-      <div onClick={e=>e.stopPropagation()} style={{background:"rgba(25, 25, 25, 0.65)",border:"1px solid rgba(255, 255, 255, 0.08)",borderRadius:24,padding:28,width:"min(360px,90vw)",position:"relative",boxShadow:"0 20px 60px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.1)",backdropFilter:"blur(24px) saturate(180%)",WebkitBackdropFilter:"blur(24px) saturate(180%)"}}>
-        <div style={{fontFamily:"Syne,sans-serif",fontSize:22,fontWeight:800,marginBottom:6,color:"#fff",display:"flex",alignItems:"center",gap:8}}>
-          <span style={{background:"linear-gradient(135deg,#e0e0e0,#fff)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>Quick Add</span>
-          <span style={{fontSize:18}}>✨</span>
-        </div>
-        <div style={{fontSize:13,color:"rgba(255,255,255,0.6)",marginBottom:24}}>Create a custom food for {activeMeal}</div>
-        
-        <div style={{marginBottom:18}}>
-          <label style={{fontSize:11,color:"rgba(255,255,255,0.5)",fontWeight:700,letterSpacing:1,display:"block",marginBottom:8}}>FOOD NAME</label>
-          <input type="text" value={name} onChange={e=>setName(e.target.value)}
-            placeholder="e.g. Grandma's Cookies"
-            autoFocus
-            style={{width:"100%",padding:"14px 16px",background:"rgba(0,0,0,0.4)",border:"1px solid rgba(255,255,255,0.06)",borderRadius:14,color:"#fff",fontSize:16,fontWeight:600,fontFamily:"inherit",outline:"none",boxShadow:"inset 0 2px 4px rgba(0,0,0,0.2)"}}
-          />
-        </div>
-
-        <div style={{display:"flex",gap:16,marginBottom:28}}>
-          <div style={{flex:1}}>
-            <label style={{fontSize:11,color:"rgba(247, 98, 10, 0.9)",fontWeight:700,letterSpacing:1,display:"block",marginBottom:8}}>CALORIES</label>
-            <input type="number" value={cal} onChange={e=>setCal(e.target.value)}
-              placeholder="0"
-              style={{width:"100%",padding:"14px 16px",background:"rgba(0,0,0,0.4)",border:"1px solid rgba(255,255,255,0.06)",borderRadius:14,color:"#fff",fontSize:18,fontWeight:800,fontFamily:"Syne,sans-serif",outline:"none",textAlign:"center",boxShadow:"inset 0 2px 4px rgba(0,0,0,0.2)"}}
-            />
-          </div>
-          <div style={{flex:1}}>
-            <label style={{fontSize:11,color:"rgba(61, 214, 140, 0.9)",fontWeight:700,letterSpacing:1,display:"block",marginBottom:8}}>PROTEIN (g)</label>
-            <input type="number" value={pro} onChange={e=>setPro(e.target.value)}
-              placeholder="0"
-              style={{width:"100%",padding:"14px 16px",background:"rgba(0,0,0,0.4)",border:"1px solid rgba(255,255,255,0.06)",borderRadius:14,color:"#fff",fontSize:18,fontWeight:800,fontFamily:"Syne,sans-serif",outline:"none",textAlign:"center",boxShadow:"inset 0 2px 4px rgba(0,0,0,0.2)"}}
-            />
-          </div>
-        </div>
-
-        <div style={{display:"flex",gap:12}}>
-          <button onClick={onClose} style={{flex:0.8,padding:"14px",background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.07)",borderRadius:999,color:"rgba(255,255,255,0.7)",fontSize:14,fontWeight:700,cursor:"pointer",transition:"all 0.2s"}}>Cancel</button>
-          <button onClick={handleSave} style={{flex:1.2,padding:"14px",background:"linear-gradient(135deg,#3DD68C,#2bb872)",border:"1px solid rgba(61, 214, 140, 0.5)",borderRadius:999,color:"#000",fontSize:15,fontWeight:800,cursor:"pointer",boxShadow:"0 8px 20px rgba(61, 214, 140, 0.35), inset 0 1px 1px rgba(255,255,255,0.5)",transition:"all 0.2s"}}>Add Item</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-
 export default function MealTracker(){
   const[currentDate,setCurrentDate]=useState(new Date());
   const[activeMeal,setActiveMeal]=useState("Breakfast");
-  const[mealData,setMealData]=useState({});
+  const [mealData, setMealData] = useState<MealData>({});
   const[view,setView]=useState("today");
   const[loaded,setLoaded]=useState(false);
-  const[toast,setToast]=useState(null);
-  const[showSearch,setShowSearch]=useState(false);
+    const[showSearch,setShowSearch]=useState(false);
   const[customItems,setCustomItems]=useState(loadCustomItems);
   const[showQuickAdd,setShowQuickAdd]=useState(false);
   const[goals,setGoals]=useState(loadGoals);
   const[showGoals,setShowGoals]=useState(false);
-  const[confettiFired,setConfettiFired]=useState({});
+  const [confettiFired, setConfettiFired] = useState<Record<string, boolean>>({});
   const[showChatbot,setShowChatbot]=useState(false);
   const confettiRef=useRef(null);
 
   // Sync background parallax with active meal slider
   useEffect(() => {
     const idx = MEALS.indexOf(activeMeal);
-    const ratio = maxPercent => idx / (MEALS.length - 1); // wait, not maxPercent. Just ratio
-    const actualRatio = isNaN(ratio) ? 0 : idx / (MEALS.length - 1);
+    const ratio = (maxPercent: number) => idx / (MEALS.length - 1); // wait, not maxPercent. Just ratio
+    const actualRatio = isNaN(idx / (MEALS.length - 1)) ? 0 : idx / (MEALS.length - 1);
     window.dispatchEvent(new CustomEvent('app:slide', { detail: { ratio: actualRatio } }));
   }, [activeMeal]);
 
@@ -775,12 +482,12 @@ export default function MealTracker(){
     setLoaded(true);
   },[]);
 
-  const save=nd=>{saveData(nd);};
-  const showToast=msg=>{setToast(`${randomEmoji()} ${msg}`);setTimeout(()=>setToast(null),1800);};
+  const save = (nd: MealData) => {saveData(nd);};
+  const showToast = (msg: string) => {toast(`${randomEmoji()} ${msg}`);};
 
-  const handleGoalsSave = (g) => { setGoals(g); saveGoals(g); showToast('Goals updated!'); };
+  const handleGoalsSave = (g: GoalData) => { setGoals(g); saveGoals(g); showToast('Goals updated!'); };
 
-  const toggleItem=useCallback(item=>{
+  const toggleItem = useCallback((item: MealItem) => {
     setMealData(nd=>{
       const r=structuredClone(nd);
       if(!r[dateStr])r[dateStr]={};
@@ -792,7 +499,7 @@ export default function MealTracker(){
     });
   },[dateStr,activeMeal]);
 
-  const updateQty=useCallback((itemId,qty)=>{
+  const updateQty = useCallback((itemId: string, qty: number) => {
     setMealData(nd=>{
       if(!nd[dateStr]?.[activeMeal])return nd;
       const r=structuredClone(nd);
@@ -801,11 +508,11 @@ export default function MealTracker(){
     });
   },[dateStr,activeMeal]);
 
-  const isChecked=useCallback(id=>mealData[dateStr]?.[activeMeal]?.[id]!==undefined,[mealData,dateStr,activeMeal]);
-  const getQty=useCallback((id,base)=>mealData[dateStr]?.[activeMeal]?.[id]??base,[mealData,dateStr,activeMeal]);
-  const alreadyAdded=useCallback(id=>isChecked(id),[isChecked]);
+  const isChecked = useCallback((id: string) => mealData[dateStr]?.[activeMeal]?.[id] !== undefined, [mealData,dateStr,activeMeal]);
+  const getQty = useCallback((id: string, base: number) => mealData[dateStr]?.[activeMeal]?.[id] ?? base, [mealData,dateStr,activeMeal]);
+  const alreadyAdded = useCallback((id: string) => isChecked(id), [isChecked]);
 
-  const addFromSearch=useCallback(item=>{
+  const addFromSearch = useCallback((item: MealItem) => {
     setMealData(nd=>{
       const r=structuredClone(nd);
       if(!r[dateStr])r[dateStr]={};
@@ -817,7 +524,7 @@ export default function MealTracker(){
     });
   },[dateStr,activeMeal]);
 
-  const handleSaveCustomItem = (item) => {
+  const handleSaveCustomItem = (item: MealItem) => {
     const newCustoms = [item, ...customItems];
     setCustomItems(newCustoms);
     saveCustomItems(newCustoms);
@@ -827,7 +534,7 @@ export default function MealTracker(){
   };
 
 
-  const getDayTotals=ds=>{
+  const getDayTotals = (ds: string) => {
     const dm=mealData[ds]||{};
     let cal=0,pro=0;
     Object.values(dm).forEach(im=>{const t=calcTotals(im);cal+=t.cal;pro+=t.pro;});
@@ -838,7 +545,7 @@ export default function MealTracker(){
   const mealTotals=useMemo(()=>calcTotals(mealData[dateStr]?.[activeMeal]),[mealData,dateStr,activeMeal]);
   const menuItems=useMemo(()=>MENU[dayName]?.[activeMeal]||[],[dayName,activeMeal]);
   const historyDates=useMemo(()=>Object.keys(mealData).filter(d=>d!==dateStr).sort().reverse().slice(0,30),[mealData,dateStr]);
-  const navigate=dir=>{const nd=new Date(currentDate);nd.setDate(nd.getDate()+dir);setCurrentDate(nd);};
+  const navigate = (dir: number) => { const nd = new Date(currentDate); nd.setDate(nd.getDate() + dir); setCurrentDate(nd); };
 
   // Confetti on goal completion
   useEffect(()=>{
@@ -870,27 +577,26 @@ export default function MealTracker(){
       {/* Interactive Liquid Glass Background */}
       <InteractiveBackground />
 
-      {showGoals&&<GoalsModal goals={goals} onSave={handleGoalsSave} onClose={()=>setShowGoals(false)}/>}
+      <GoalsModal isOpen={showGoals} goals={goals} onSave={handleGoalsSave} onClose={()=>setShowGoals(false)}/>
 
-      {toast&&<div className="dynamic-island-toast" style={{position:"fixed",top:16,left:"50%",transform:"translateX(-50%)",zIndex:9999,pointerEvents:"none",whiteSpace:"nowrap",animation:"slideDown 0.3s ease"}}>{toast}</div>}
+      
 
-      {showSearch&&(
-        <SearchModal
-          activeMeal={activeMeal}
-          alreadyAdded={alreadyAdded}
-          onAdd={addFromSearch}
-          customItems={customItems}
-          onClose={()=>setShowSearch(false)}
-        />
-      )}
+      <SearchModal
+        isOpen={showSearch}
+        activeMeal={activeMeal}
+        alreadyAdded={alreadyAdded}
+        onAdd={addFromSearch}
+        customItems={customItems}
+        searchIndex={SEARCH_INDEX}
+        onClose={()=>setShowSearch(false)}
+      />
 
-      {showQuickAdd && (
-        <QuickAddModal 
-          activeMeal={activeMeal}
-          onSave={handleSaveCustomItem}
-          onClose={()=>setShowQuickAdd(false)}
-        />
-      )}
+      <QuickAddModal 
+        isOpen={showQuickAdd}
+        activeMeal={activeMeal}
+        onSave={handleSaveCustomItem}
+        onClose={()=>setShowQuickAdd(false)}
+      />
 
       {/* Header */}
       <div style={{background:"transparent",padding:"24px 16px 0"}}>
@@ -1058,7 +764,7 @@ export default function MealTracker(){
               else if(FASTFOOD_ITEMS.some(f => f.id === id)) accent = "#FFB800";
               else if(customItems.some(c => c.id === id)) accent = "#00d4ff";
               return { item, accent };
-            }).filter(Boolean);
+            }).filter((x): x is { item: MealItem; accent: string } => x !== null);
             if(allChecked.length === 0) return null;
             return(
               <div style={{padding:"0 16px",marginBottom:12}}>
